@@ -302,8 +302,14 @@ func valuesOf(stmt *gorm.Statement, rv reflect.Value, includeZero, includePK boo
 func afterValues(tx *gorm.DB) map[string]any {
 	stmt := tx.Statement
 	out := map[string]any{}
+	// Updates(&map) keeps Dest as *map; gorm dereferences it when building SQL,
+	// so unwrap it here too or the after image comes back empty.
+	dest := stmt.Dest
+	if p, ok := dest.(*map[string]any); ok && p != nil {
+		dest = *p
+	}
 	if stmt.Schema == nil {
-		if m, ok := stmt.Dest.(map[string]any); ok {
+		if m, ok := dest.(map[string]any); ok {
 			for key, value := range m {
 				out[key] = normalizeValue(value)
 			}
@@ -312,7 +318,7 @@ func afterValues(tx *gorm.DB) map[string]any {
 	}
 
 	sel, restricted := stmt.SelectAndOmitColumns(false, true)
-	if m, ok := stmt.Dest.(map[string]any); ok {
+	if m, ok := dest.(map[string]any); ok {
 		for key, value := range m {
 			column := key
 			if field := stmt.Schema.LookUpField(key); field != nil {

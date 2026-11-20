@@ -341,6 +341,36 @@ func TestTableUpdatesMapCapturesRowsWithoutModelSchema(t *testing.T) {
 	}
 }
 
+func TestTableUpdatesPointerMapCapturesRowsWithoutModelSchema(t *testing.T) {
+	e := newEventSink()
+	qdb := newAuditedDB(t, e, nil, "9")
+	row := &subject{Title: strp("订单一"), State: strp("draft")}
+	if err := qdb.Create(row).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	data := map[string]any{"state": "paid"}
+	if err := qdb.Table("subjects").Where("id = ?", row.ID).Updates(&data).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var updates []map[string]any
+	for _, ev := range e.all() {
+		if ev["action"] == "update" {
+			updates = append(updates, ev)
+		}
+	}
+	if len(updates) != 1 {
+		t.Fatalf("expected one update event, got %d", len(updates))
+	}
+	if got := updates[0]["resource_id"]; got != "1" {
+		t.Errorf("resource_id = %v", got)
+	}
+	if after := updates[0]["after"].(map[string]any); after["state"] != "paid" {
+		t.Errorf("after wrong: %+v", after)
+	}
+}
+
 type statePatch struct {
 	State *string
 }
