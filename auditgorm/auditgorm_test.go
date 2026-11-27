@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -104,6 +105,117 @@ func TestCreateCapturesFullAfterRow(t *testing.T) {
 	}
 	if ev["operator_id"] != "9" {
 		t.Errorf("operator missing: %+v", ev)
+	}
+}
+
+type zeroDefaultSubject struct {
+	ID       uint64
+	Title    string
+	Quantity int    `gorm:"default:0"`
+	Enabled  bool   `gorm:"default:false"`
+	Note     string `gorm:"default:''"`
+	Optional *string
+	Password string
+}
+
+func TestCreateCapturesZeroValues(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		batch bool
+		rows  []zeroDefaultSubject
+	}{
+		{
+			name: "single",
+			rows: []zeroDefaultSubject{{Title: "订单一", Password: "never-log-this"}},
+		},
+		{
+			name: "single_all_zero",
+			rows: []zeroDefaultSubject{{}},
+		},
+		{
+			name:  "slice_one_all_zero",
+			batch: true,
+			rows:  []zeroDefaultSubject{{}},
+		},
+		{
+			name:  "slice_all_zero",
+			batch: true,
+			rows:  []zeroDefaultSubject{{}, {}},
+		},
+		{
+			name:  "slice_mixed",
+			batch: true,
+			rows: []zeroDefaultSubject{
+				{Title: "订单一", Quantity: 3, Enabled: true, Note: "备注", Optional: strp(""), Password: "never-log-this"},
+				{},
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEventSink()
+			qdb := newAuditedDB(t, e, nil, "9")
+			if err := qdb.AutoMigrate(&zeroDefaultSubject{}); err != nil {
+				t.Fatal(err)
+			}
+
+			var dest any = &tt.rows[0]
+			if tt.batch {
+				dest = &tt.rows
+			}
+			if err := qdb.Create(dest).Error; err != nil {
+				t.Fatal(err)
+			}
+			var stored []zeroDefaultSubject
+			if err := qdb.Order("id").Find(&stored).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(stored, tt.rows) {
+				t.Fatalf("database rows = %+v, want %+v", stored, tt.rows)
+			}
+
+			events := e.all()
+			if len(events) != 1 {
+				t.Fatalf("successful create must produce one event, got %d", len(events))
+			}
+			ev := events[0]
+			if ev["action"] != as.ActionCreate || ev["resource"] != "zero_default_subjects" {
+				t.Fatalf("wrong event identity: %+v", ev)
+			}
+			after, ok := ev["after"].(map[string]any)
+			if !ok {
+				t.Fatalf("after is not a map: %+v", ev)
+			}
+			images := []any{after}
+			if len(tt.rows) > 1 {
+				if after["count"] != len(tt.rows) {
+					t.Fatalf("merged count = %v, want %d: %+v", after["count"], len(tt.rows), after)
+				}
+				images, ok = after["rows"].([]any)
+				if !ok || len(images) != len(tt.rows) {
+					t.Fatalf("merged rows do not match inserted rows: %+v", after)
+				}
+			}
+			for i, row := range tt.rows {
+				var enabled int64
+				if row.Enabled {
+					enabled = 1
+				}
+				var optional any
+				if row.Optional != nil {
+					optional = *row.Optional
+				}
+				want := map[string]any{
+					"title":    row.Title,
+					"quantity": int64(row.Quantity),
+					"enabled":  enabled,
+					"note":     row.Note,
+					"optional": optional,
+				}
+				if !reflect.DeepEqual(images[i], want) {
+					t.Errorf("after row %d = %#v, want %#v", i, images[i], want)
+				}
+			}
+		})
 	}
 }
 

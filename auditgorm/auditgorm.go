@@ -133,7 +133,7 @@ func emitCreate(recorder Recorder, p as.EventProfile, table string, tx *gorm.DB)
 	rv := deref(stmt.ReflectValue)
 	switch rv.Kind() {
 	case reflect.Struct:
-		after, id := valuesOf(stmt, rv, false, false)
+		after, id := valuesOf(stmt, rv, true, false)
 		if len(after) == 0 {
 			return
 		}
@@ -145,7 +145,7 @@ func emitCreate(recorder Recorder, p as.EventProfile, table string, tx *gorm.DB)
 		rows := make([]map[string]any, 0, rv.Len())
 		var id string
 		for i := 0; i < rv.Len(); i++ {
-			after, rowID := valuesOf(stmt, rv.Index(i), false, false)
+			after, rowID := valuesOf(stmt, rv.Index(i), true, false)
 			if len(after) == 0 {
 				continue
 			}
@@ -270,8 +270,8 @@ func emitDelete(recorder Recorder, tx *gorm.DB) {
 	}
 }
 
-// valuesOf converts a model row into a column map. includeZero mirrors gorm's
-// Save semantics (all selected columns) versus Create/Updates (non-zero only).
+// valuesOf converts a model row into a column map. Creates include zero values
+// because they can be persisted just like non-zero values.
 func valuesOf(stmt *gorm.Statement, rv reflect.Value, includeZero, includePK bool) (map[string]any, string) {
 	out := map[string]any{}
 	if stmt.Schema == nil || !rv.IsValid() {
